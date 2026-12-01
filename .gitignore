@@ -1,0 +1,48 @@
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+build/
+coverage/
+**/doc/api/
+**/ios/Flutter/.last_build_id
+app.*.symbols
+app.*.map.json
+.widget_preview/
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+# Android / Secrets
+android/local.properties
+android/.gradle/
+/android/app/debug
+/android/app/profile
+/android/app/release
+*.jks
+*.keystore
+*.key
+key.properties
+.env
+.env.*
+*.apk
+*.aab
+*.db
+*.db-wal
+*.db-shm
+# Misc
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+Thumbs.db
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
