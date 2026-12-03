@@ -11,6 +11,7 @@ import '../providers/trip_provider.dart';
 import '../providers/vehicle_provider.dart';
 import '../services/app_permission_service.dart';
 import '../services/fuel_price_service.dart';
+import '../services/future_feature_services.dart';
 import '../services/trip_overlay_service.dart';
 import 'legal_information_screen.dart';
 import 'vehicle_settings_screen.dart';
@@ -536,6 +537,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          const _FutureFeaturesSection(),
           const SizedBox(height: 20),
           Center(
             child: Text(
@@ -693,6 +696,57 @@ class _SettingsSection extends StatelessWidget {
       ),
     );
   }
+}
+
+class _FutureFeaturesSection extends StatelessWidget {
+  const _FutureFeaturesSection();
+
+  @override
+  Widget build(BuildContext context) {
+    final community = const CommunityRoadAlertService().status;
+    final cloud = const CloudSyncService().status;
+    final paidFeatures = const PremiumEntitlementService().status;
+    return _SettingsSection(
+      title: 'Gelecek altyapısı',
+      children: [
+        _UnavailableFeatureTile(
+          icon: Icons.campaign_outlined,
+          title: 'Topluluk yol uyarıları',
+          message: community.message,
+        ),
+        _UnavailableFeatureTile(
+          icon: Icons.cloud_outlined,
+          title: 'Bulut eşitlemesi',
+          message: cloud.message,
+        ),
+        _UnavailableFeatureTile(
+          icon: Icons.workspace_premium_outlined,
+          title: 'Ücretli özellik altyapısı',
+          message: paidFeatures.message,
+        ),
+      ],
+    );
+  }
+}
+
+class _UnavailableFeatureTile extends StatelessWidget {
+  const _UnavailableFeatureTile({
+    required this.icon,
+    required this.title,
+    required this.message,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    enabled: false,
+    leading: Icon(icon),
+    title: Text(title),
+    subtitle: Text(message),
+  );
 }
 
 class _LegalSettingsTile extends StatelessWidget {

@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../models/vehicle_model.dart';
 import '../services/route_service.dart';
+import '../services/saved_places_service.dart';
 
 final routeServiceProvider = Provider<RouteService>((ref) {
   final service = RouteService(client: http.Client());
@@ -14,6 +15,9 @@ final routeServiceProvider = Provider<RouteService>((ref) {
 });
 
 final plannedRouteProvider = StateProvider<DrivingRoute?>((ref) => null);
+final routeDestinationRequestProvider = StateProvider<SavedPlace?>(
+  (ref) => null,
+);
 
 class RouteLocationException implements Exception {
   const RouteLocationException(

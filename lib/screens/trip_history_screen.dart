@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../services/database_service.dart';
 import 'vehicle_settings_screen.dart';
@@ -16,6 +20,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
   late Future<List<Map<String, dynamic>>> _tripsFuture;
   _HistoryPeriod _period = _HistoryPeriod.month;
   String? _vehicleFilter;
+  List<Map<String, dynamic>> _filteredTripsForExport = const [];
   final _minimumDistanceController = TextEditingController();
   final _minimumCostController = TextEditingController();
 
@@ -54,6 +59,79 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
 
   double _number(Object? value) =>
       value is num && value.isFinite ? value.toDouble() : 0;
+
+  String _csvCell(Object? value) {
+    final text = value?.toString() ?? '';
+    return '"${text.replaceAll('"', '""')}"';
+  }
+
+  Future<void> _exportTrips(List<Map<String, dynamic>> trips) async {
+    if (trips.isEmpty) {
+      _showMessage('Dışa aktarılacak sürüş kaydı yok.');
+      return;
+    }
+    final columns = [
+      'Başlangıç',
+      'Bitiş',
+      'Araç',
+      'Mesafe (km)',
+      'Süre (sn)',
+      'Ortalama hız (km/sa)',
+      'Maksimum hız (km/sa)',
+      'Yakıt (L)',
+      'Maliyet (TRY)',
+      'Şehir içi süre (sn)',
+      'Uzun yol süre (sn)',
+      'Paket sayısı',
+    ];
+    final rows = trips.map((trip) {
+      final start = trip['startTime'] as String? ?? '';
+      final end = trip['endTime'] as String? ?? '';
+      final startDate = DateTime.tryParse(start);
+      final endDate = DateTime.tryParse(end);
+      final duration = startDate != null && endDate != null
+          ? endDate.difference(startDate).inSeconds
+          : '';
+      return [
+        start,
+        end,
+        trip['vehicleName'],
+        trip['distanceKm'],
+        duration,
+        trip['avgSpeedKmh'],
+        trip['maxSpeedKmh'],
+        trip['fuelConsumedLiters'],
+        trip['totalCostTry'],
+        trip['cityModeSeconds'],
+        trip['highwayModeSeconds'],
+        trip['deliveredPackages'],
+      ].map(_csvCell).join(',');
+    });
+    final csv =
+        '\uFEFF${columns.map(_csvCell).join(',')}\r\n'
+        '${rows.join('\r\n')}';
+    try {
+      final file = File(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}fueltracker_trips.csv',
+      );
+      await file.writeAsString(csv, encoding: utf8);
+      await SharePlus.instance.share(
+        ShareParams(
+          title: 'FuelTracker sürüş geçmişi',
+          text: 'Sürüş geçmişi CSV dışa aktarımı',
+          files: [XFile(file.path, mimeType: 'text/csv')],
+        ),
+      );
+    } catch (error) {
+      if (mounted) _showMessage('CSV dışa aktarılamadı: $error');
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
 
   List<Map<String, dynamic>> _filterTrips(List<Map<String, dynamic>> trips) {
     final now = DateTime.now();
@@ -224,6 +302,11 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Filtrelenen kayıtları CSV olarak dışa aktar',
+            icon: const Icon(Icons.ios_share_rounded),
+            onPressed: () => _exportTrips(_filteredTripsForExport),
+          ),
+          IconButton(
             tooltip: 'Yenile',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: () => _loadTrips(),
@@ -256,6 +339,7 @@ class _TripHistoryScreenState extends State<TripHistoryScreen> {
             _vehicleFilter = null;
           }
           final trips = _filterTrips(allTrips);
+          _filteredTripsForExport = trips;
           final totalCost = trips.fold<double>(
             0,
             (sum, trip) => sum + _number(trip['totalCostTry']),

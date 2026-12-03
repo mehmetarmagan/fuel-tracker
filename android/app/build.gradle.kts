@@ -7,7 +7,10 @@ plugins {
 android {
     namespace = "com.fueltracker.fuel_tracker"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = ""
+    ndkVersion = "28.2.13676358"
+    val googleMapsApiKey = providers.gradleProperty("GOOGLE_MAPS_API_KEY").orNull
+        ?: System.getenv("GOOGLE_MAPS_API_KEY")
+        ?: ""
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -27,6 +30,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["googleMapsApiKey"] = googleMapsApiKey
     }
 
     buildTypes {

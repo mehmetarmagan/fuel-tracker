@@ -1,4 +1,30 @@
-# fuel_tracker
+# FuelTracker
+
+## Google Maps configuration
+
+Google Maps for Android needs an API key with **Maps SDK for Android** enabled.
+Restrict the key to this app's application ID and signing certificate. Do not
+commit the key to source control.
+
+Set `GOOGLE_MAPS_API_KEY` in the build environment and pass it to both the
+Android Gradle manifest placeholder and Flutter's Dart define:
+
+```powershell
+$env:GOOGLE_MAPS_API_KEY = "your-restricted-key"
+flutter run --dart-define=GOOGLE_MAPS_API_KEY=$env:GOOGLE_MAPS_API_KEY `
+  --android-project-arg=GOOGLE_MAPS_API_KEY=$env:GOOGLE_MAPS_API_KEY
+```
+
+For release builds, pass the same parameters to `flutter build appbundle`.
+If the key is not provided to Flutter, the map screen shows setup guidance
+instead of an empty map. Place search and routing continue to use the existing
+Turkey-limited Photon/Nominatim and OSRM services.
+
+## Local trip data
+
+Recent and favorite destinations are stored on-device. CSV export shares the
+currently filtered trip history; neither feature uploads trip data to a cloud
+service.
 
 A new Flutter project.
 
