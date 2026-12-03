@@ -7,6 +7,8 @@ class Vehicle {
   final String bluetoothDeviceName;
   final double baseFuelConsumption;
   final String fuelType;
+  final double? cityFuelConsumption;
+  final double? highwayFuelConsumption;
 
   const Vehicle({
     this.id,
@@ -14,7 +16,13 @@ class Vehicle {
     required this.bluetoothDeviceName,
     required this.baseFuelConsumption,
     required this.fuelType,
+    this.cityFuelConsumption,
+    this.highwayFuelConsumption,
   });
+
+  double get cityConsumption => cityFuelConsumption ?? baseFuelConsumption;
+  double get highwayConsumption =>
+      highwayFuelConsumption ?? baseFuelConsumption;
 
   /// Desteklenen yakıt türleri.
   static const List<String> fuelTypes = ['Benzin', 'Dizel', 'LPG'];
@@ -30,6 +38,8 @@ class Vehicle {
       'bluetoothDeviceName': bluetoothDeviceName,
       'baseFuelConsumption': baseFuelConsumption,
       'fuelType': fuelType,
+      'cityFuelConsumption': cityConsumption,
+      'highwayFuelConsumption': highwayConsumption,
     };
   }
 
@@ -41,6 +51,9 @@ class Vehicle {
       bluetoothDeviceName: map['bluetoothDeviceName'] as String,
       baseFuelConsumption: (map['baseFuelConsumption'] as num).toDouble(),
       fuelType: map['fuelType'] as String,
+      cityFuelConsumption: (map['cityFuelConsumption'] as num?)?.toDouble(),
+      highwayFuelConsumption: (map['highwayFuelConsumption'] as num?)
+          ?.toDouble(),
     );
   }
 
@@ -51,6 +64,8 @@ class Vehicle {
     String? bluetoothDeviceName,
     double? baseFuelConsumption,
     String? fuelType,
+    double? cityFuelConsumption,
+    double? highwayFuelConsumption,
   }) {
     return Vehicle(
       id: id ?? this.id,
@@ -58,6 +73,9 @@ class Vehicle {
       bluetoothDeviceName: bluetoothDeviceName ?? this.bluetoothDeviceName,
       baseFuelConsumption: baseFuelConsumption ?? this.baseFuelConsumption,
       fuelType: fuelType ?? this.fuelType,
+      cityFuelConsumption: cityFuelConsumption ?? this.cityFuelConsumption,
+      highwayFuelConsumption:
+          highwayFuelConsumption ?? this.highwayFuelConsumption,
     );
   }
 
@@ -69,12 +87,22 @@ class Vehicle {
         other.name == name &&
         other.bluetoothDeviceName == bluetoothDeviceName &&
         other.baseFuelConsumption == baseFuelConsumption &&
-        other.fuelType == fuelType;
+        other.fuelType == fuelType &&
+        other.cityFuelConsumption == cityFuelConsumption &&
+        other.highwayFuelConsumption == highwayFuelConsumption;
   }
 
   @override
   int get hashCode {
-    return Object.hash(id, name, bluetoothDeviceName, baseFuelConsumption, fuelType);
+    return Object.hash(
+      id,
+      name,
+      bluetoothDeviceName,
+      baseFuelConsumption,
+      fuelType,
+      cityFuelConsumption,
+      highwayFuelConsumption,
+    );
   }
 
   @override

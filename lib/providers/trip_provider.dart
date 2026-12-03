@@ -11,11 +11,9 @@ import '../services/database_service.dart';
 // Bluetooth Servis Provider
 // -----------------------------------------------------------------------------
 
-/// Mock Bluetooth servisi.
-///
-/// İleride gerçek Bluetooth implementasyonu ile değiştirilebilir.
-final bluetoothServiceProvider = Provider<MockBluetoothService>((ref) {
-  final service = MockBluetoothService();
+/// Android ACL bağlantı olaylarını platform köprüsünden izler.
+final bluetoothServiceProvider = Provider<PlatformBluetoothService>((ref) {
+  final service = PlatformBluetoothService();
   ref.onDispose(service.dispose);
   return service;
 });
@@ -29,10 +27,19 @@ final tripServiceProvider = Provider<TripService>((ref) {
   final speedLimitService = ref.watch(speedLimitServiceProvider);
   final fuelPriceService = ref.watch(fuelPriceServiceProvider);
   final databaseService = DatabaseService.instance;
-  final service = TripService(speedLimitService, fuelPriceService, databaseService);
+  final service = TripService(
+    speedLimitService,
+    fuelPriceService,
+    databaseService,
+  );
   ref.onDispose(service.dispose);
   return service;
 });
+
+final autoTripEnabledProvider = StateProvider<bool>((ref) => false);
+final autoTripBluetoothEnabledProvider = StateProvider<bool>((ref) => false);
+final autoTripSpeedEnabledProvider = StateProvider<bool>((ref) => false);
+final courierModeEnabledProvider = StateProvider<bool>((ref) => false);
 
 // -----------------------------------------------------------------------------
 // Trip State Provider

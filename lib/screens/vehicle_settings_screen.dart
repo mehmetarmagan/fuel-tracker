@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/vehicle_catalog.dart';
 import '../models/vehicle_model.dart';
 import '../providers/vehicle_provider.dart';
 
@@ -16,9 +17,7 @@ class VehicleSettingsScreen extends ConsumerWidget {
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Araç Yönetimi'),
-      ),
+      appBar: AppBar(title: const Text('Araç Yönetimi')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _showVehicleForm(context, ref),
         icon: const Icon(Icons.add),
@@ -105,7 +104,9 @@ class VehicleSettingsScreen extends ConsumerWidget {
                     ..clearSnackBars()
                     ..showSnackBar(
                       SnackBar(
-                        content: Text('${vehicle.name} aktif araç olarak seçildi'),
+                        content: Text(
+                          '${vehicle.name} aktif araç olarak seçildi',
+                        ),
                         behavior: SnackBarBehavior.floating,
                         duration: const Duration(seconds: 2),
                       ),
@@ -152,9 +153,7 @@ class VehicleSettingsScreen extends ConsumerWidget {
               ref.read(selectedVehicleProvider.notifier).state = newVehicle;
             }
           } else {
-            await ref
-                .read(vehicleListProvider.notifier)
-                .addVehicle(newVehicle);
+            await ref.read(vehicleListProvider.notifier).addVehicle(newVehicle);
           }
         },
       ),
@@ -371,11 +370,15 @@ class _VehicleCard extends StatelessWidget {
                             color: colorScheme.onSurfaceVariant,
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            '${vehicle.baseFuelConsumption} L/100km',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: colorScheme.onSurfaceVariant,
+                          Flexible(
+                            child: Text(
+                              'Şehir ${vehicle.cityConsumption.toStringAsFixed(1)} · '
+                              'Yol ${vehicle.highwayConsumption.toStringAsFixed(1)} L/100 km',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: colorScheme.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ],
@@ -419,10 +422,7 @@ class _VehicleCard extends StatelessWidget {
 // =============================================================================
 
 class _VehicleFormSheet extends StatefulWidget {
-  const _VehicleFormSheet({
-    this.vehicle,
-    required this.onSave,
-  });
+  const _VehicleFormSheet({this.vehicle, required this.onSave});
 
   final Vehicle? vehicle;
   final Future<void> Function(Vehicle vehicle) onSave;
@@ -436,8 +436,10 @@ class _VehicleFormSheetState extends State<_VehicleFormSheet> {
 
   late final TextEditingController _nameController;
   late final TextEditingController _btNameController;
-  late final TextEditingController _consumptionController;
+  late final TextEditingController _cityConsumptionController;
+  late final TextEditingController _highwayConsumptionController;
   late String _selectedFuelType;
+  late String? _selectedCatalogId;
 
   bool _isSaving = false;
 
@@ -446,21 +448,42 @@ class _VehicleFormSheetState extends State<_VehicleFormSheet> {
   @override
   void initState() {
     super.initState();
-    _nameController =
-        TextEditingController(text: widget.vehicle?.name ?? '');
-    _btNameController =
-        TextEditingController(text: widget.vehicle?.bluetoothDeviceName ?? '');
-    _consumptionController = TextEditingController(
-      text: widget.vehicle?.baseFuelConsumption.toString() ?? '',
+    final catalogEntry = widget.vehicle == null
+        ? VehicleCatalog.entries.first
+        : VehicleCatalog.findForVehicle(widget.vehicle!);
+    _nameController = TextEditingController(
+      text: widget.vehicle?.name ?? catalogEntry?.displayName ?? '',
     );
-    _selectedFuelType = widget.vehicle?.fuelType ?? Vehicle.fuelTypes.first;
+    _btNameController = TextEditingController(
+      text:
+          widget.vehicle?.bluetoothDeviceName ??
+          (widget.vehicle == null ? 'Araç Bluetooth' : ''),
+    );
+    _selectedCatalogId = catalogEntry?.id;
+    _cityConsumptionController = TextEditingController(
+      text:
+          (widget.vehicle?.cityConsumption ??
+                  catalogEntry?.cityConsumption ??
+                  6.4)
+              .toString(),
+    );
+    _highwayConsumptionController = TextEditingController(
+      text:
+          (widget.vehicle?.highwayConsumption ??
+                  catalogEntry?.highwayConsumption ??
+                  4.5)
+              .toString(),
+    );
+    _selectedFuelType =
+        widget.vehicle?.fuelType ?? catalogEntry?.fuelType ?? 'Dizel';
   }
 
   @override
   void dispose() {
     _nameController.dispose();
     _btNameController.dispose();
-    _consumptionController.dispose();
+    _cityConsumptionController.dispose();
+    _highwayConsumptionController.dispose();
     super.dispose();
   }
 
@@ -473,8 +496,12 @@ class _VehicleFormSheetState extends State<_VehicleFormSheet> {
       id: widget.vehicle?.id,
       name: _nameController.text.trim(),
       bluetoothDeviceName: _btNameController.text.trim(),
-      baseFuelConsumption: double.parse(_consumptionController.text.trim()),
+      baseFuelConsumption: double.parse(_cityConsumptionController.text.trim()),
       fuelType: _selectedFuelType,
+      cityFuelConsumption: double.parse(_cityConsumptionController.text.trim()),
+      highwayFuelConsumption: double.parse(
+        _highwayConsumptionController.text.trim(),
+      ),
     );
 
     await widget.onSave(vehicle);
@@ -526,6 +553,69 @@ class _VehicleFormSheetState extends State<_VehicleFormSheet> {
               ),
               const SizedBox(height: 24),
 
+              DropdownButtonFormField<String?>(
+                initialValue: _selectedCatalogId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Araç / motor kataloğu',
+                  prefixIcon: Icon(Icons.directions_car_filled_outlined),
+                ),
+                items: [
+                  ...VehicleCatalog.entries.map(
+                    (entry) => DropdownMenuItem<String?>(
+                      value: entry.id,
+                      child: Text(
+                        '${entry.displayName} · ${entry.fuelType}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text(
+                      'Özel araç / elle gir',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+                selectedItemBuilder: (context) => [
+                  ...VehicleCatalog.entries.map(
+                    (entry) => Text(
+                      '${entry.displayName} · ${entry.fuelType}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const Text(
+                    'Özel araç / elle gir',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+                onChanged: (id) {
+                  final selected = id == null
+                      ? null
+                      : VehicleCatalog.entries.firstWhere(
+                          (entry) => entry.id == id,
+                        );
+                  setState(() {
+                    _selectedCatalogId = id;
+                    if (selected != null) {
+                      _nameController.text = selected.displayName;
+                      _selectedFuelType = selected.fuelType;
+                      _cityConsumptionController.text = selected.cityConsumption
+                          .toStringAsFixed(1);
+                      _highwayConsumptionController.text = selected
+                          .highwayConsumption
+                          .toStringAsFixed(1);
+                    }
+                  });
+                },
+              ),
+              const SizedBox(height: 16),
+
               // Araç Adı
               TextFormField(
                 controller: _nameController,
@@ -563,31 +653,22 @@ class _VehicleFormSheetState extends State<_VehicleFormSheet> {
               ),
               const SizedBox(height: 16),
 
-              // 100 km Tüketim
-              TextFormField(
-                controller: _consumptionController,
-                decoration: const InputDecoration(
-                  labelText: 'Tüketim (L/100km)',
-                  hintText: 'örn. 7.5',
-                  prefixIcon: Icon(Icons.local_gas_station_outlined),
-                  suffixText: 'L/100km',
-                ),
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+              Row(
+                children: [
+                  Expanded(
+                    child: _consumptionField(
+                      controller: _cityConsumptionController,
+                      label: 'Şehir içi L/100 km',
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _consumptionField(
+                      controller: _highwayConsumptionController,
+                      label: 'Şehir dışı L/100 km',
+                    ),
+                  ),
                 ],
-                textInputAction: TextInputAction.done,
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Tüketim değeri zorunludur';
-                  }
-                  final parsed = double.tryParse(value.trim());
-                  if (parsed == null || parsed <= 0) {
-                    return 'Geçerli bir sayı girin';
-                  }
-                  return null;
-                },
               ),
               const SizedBox(height: 20),
 
@@ -649,6 +730,27 @@ class _VehicleFormSheetState extends State<_VehicleFormSheet> {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _consumptionField({
+    required TextEditingController controller,
+    required String label,
+  }) {
+    return TextFormField(
+      controller: controller,
+      decoration: InputDecoration(labelText: label, suffixText: 'L'),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+      ],
+      validator: (value) {
+        final parsed = double.tryParse(value?.trim() ?? '');
+        if (parsed == null || !parsed.isFinite || parsed <= 0 || parsed > 40) {
+          return '1–40 arası değer girin';
+        }
+        return null;
+      },
     );
   }
 

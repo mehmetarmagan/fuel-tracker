@@ -1,18 +1,14 @@
 import 'dart:math';
 
-/// Gerçek dünya Fiat Egea 1.6 MultiJet 120 HP dizel fizik motoru.
+/// Araç baz tüketimini GPS hız/ivme ile gerçek zamanlı tüketim tahminine çevirir.
 ///
 /// Tüm metotlar saf (pure) fonksiyondur — I/O veya state yoktur.
-/// Şehir içi gerçek dünya tüketimi: 7.0–8.5 L/100km aralığı.
 class TripCalculationService {
   TripCalculationService._();
 
   // ---------------------------------------------------------------------------
-  // Sabitler — Egea 1.6 MultiJet 120 HP kalibrasyonu
+  // Araçtan bağımsız fiziksel tüketim parametreleri
   // ---------------------------------------------------------------------------
-
-  /// Genel gerçek-dünya sürüş katsayısı (katalog → yol farkı)
-  static const double _drivingMultiplier = 1.15;
 
   /// Rölanti tüketimi: ~0.70 L/saat → saniyeye dönüştürülmüş
   static const double _idleLitersPerSecond = 0.70 / 3600.0;
@@ -55,7 +51,17 @@ class TripCalculationService {
     required String fuelType,
     required double distanceKm,
   }) {
-    if (deltaSeconds <= 0) return 0.0;
+    if (!deltaSeconds.isFinite ||
+        deltaSeconds <= 0 ||
+        !speedKmh.isFinite ||
+        speedKmh < 0 ||
+        !prevSpeedKmh.isFinite ||
+        !baseConsumption.isFinite ||
+        baseConsumption <= 0 ||
+        !distanceKm.isFinite ||
+        distanceKm < 0) {
+      return 0.0;
+    }
 
     // 1. Rölanti: hız < 1.5 km/s → yalnızca rölanti tüketimi
     if (speedKmh < 1.5) {
@@ -79,21 +85,28 @@ class TripCalculationService {
       multiplier *= _accelFactor(accelMs2);
     }
 
-    // 6. Genel sürüş katsayısı
-    multiplier *= _drivingMultiplier;
-
-    // 7. Bu adımda kat edilen mesafe (km)
+    // 6. Bu adımda kat edilen mesafe (km)
     final distKmStep = (speedKmh * deltaSeconds) / 3600.0;
 
     // 8. Harcanan litre = (baz × çarpan / 100) × mesafe
-    return (baseConsumption * multiplier / 100.0) * distKmStep;
+    final fuelUsed = (baseConsumption * multiplier / 100.0) * distKmStep;
+    return fuelUsed.isFinite && fuelUsed > 0 ? fuelUsed : 0.0;
   }
 
   /// Rölanti için tick-bazlı tüketim (1 saniyelik timer tick'lerinde kullan).
   ///
   /// [deltaSeconds] — geçen saniye (genellikle 1.0)
-  static double idleConsumptionForTick(double deltaSeconds) {
-    return _idleLitersPerSecond * deltaSeconds;
+  static double idleConsumptionForTick(
+    double deltaSeconds, {
+    double baseConsumption = 7.0,
+  }) {
+    if (deltaSeconds <= 0 ||
+        !deltaSeconds.isFinite ||
+        baseConsumption <= 0 ||
+        !baseConsumption.isFinite) {
+      return 0.0;
+    }
+    return _idleLitersPerSecond * (baseConsumption / 7.0) * deltaSeconds;
   }
 
   // ---------------------------------------------------------------------------
@@ -114,6 +127,17 @@ class TripCalculationService {
     required double distanceStepKm,
     required double fuelStepLiters,
   }) {
+    if (!speedKmh.isFinite ||
+        !prevSpeedKmh.isFinite ||
+        !deltaSeconds.isFinite ||
+        deltaSeconds <= 0 ||
+        !distanceStepKm.isFinite ||
+        distanceStepKm <= 0 ||
+        !fuelStepLiters.isFinite ||
+        fuelStepLiters < 0) {
+      return null;
+    }
+
     // Rölanti
     if (speedKmh < 1.5) return null;
 
@@ -124,23 +148,22 @@ class TripCalculationService {
     }
 
     if (distanceStepKm <= 0) return null;
-    return (fuelStepLiters / distanceStepKm) * 100.0;
+    final consumption = (fuelStepLiters / distanceStepKm) * 100.0;
+    return consumption.isFinite ? consumption : null;
   }
 
   // ---------------------------------------------------------------------------
   // Aerodinamik direnç ve hız bandı katsayısı
   // ---------------------------------------------------------------------------
 
-  /// Hız ve yakıt türüne göre tüketim çarpanı.
+  /// Hız ve yakıt türüne göre tüketim çarpanı; araç baz tüketimi dışarıdan gelir.
   ///
-  /// Egea Dizel kalibrasyon değerleri:
-  ///   - < 50 km/s  → 1.10 (alt devir şehir içi)
-  ///   - 50–90 km/s → lineer 0.95–1.00 (ekonomi bandı)
-  ///   - 90–100 km/s → 1.00–1.05 (geçiş)
-  ///   - > 100 km/s → v² aero direnci devreye girer:
-  ///       120 km/s → ~1.20× → ~5.2 L, 140 km/s → ~1.55× → ~7.2 L
+  /// - < 50 km/s: şehir içi dur-kalk etkisi
+  /// - 50–100 km/s: ekonomi bandı
+  /// - > 100 km/s: artan aerodinamik direnç
   static double _speedFactor(double speedKmh, String fuelType) {
-    final isDiesel = fuelType.toLowerCase().contains('dizel') ||
+    final isDiesel =
+        fuelType.toLowerCase().contains('dizel') ||
         fuelType.toLowerCase().contains('diesel');
 
     if (speedKmh < 50) {
@@ -155,13 +178,8 @@ class TripCalculationService {
       return 1.00 + 0.05 * ((speedKmh - 90.0) / 10.0);
     }
 
-    // > 100 km/s: karesel aerodinamik direnç
-    // Formül: 1.05 + k*(v-100)²  — k sabit = 0.0013 (Egea Cx≈0.31)
-    // 120 km/s → 1.05 + 0.0013*400 = 1.57 → baz*1.57 ≈ 7.5 L (şehir)
-    // Gerçekçi çıktı için ince ayar:
-    // 120 km/s → ~5.2 L, 140 km/s → ~7.2 L (baz 4.8 L üzerinden)
-    // Gereken: 120 km/s'de çarpan ≈ 1.08, 140 km/s'de ≈ 1.50
-    // k = (1.50 - 1.08) / (40² - 20²) = 0.42/1200 ≈ 0.00035
+    // > 100 km/s: karesel aerodinamik direnç.
+    // Katsayı, seçili aracın ayrı şehir dışı baz tüketimine uygulanır.
     final excess = speedKmh - 100.0;
     return 1.05 + 0.00035 * excess * excess;
   }
@@ -171,11 +189,6 @@ class TripCalculationService {
   // ---------------------------------------------------------------------------
 
   /// Ani gaz/turbo çarpanı — ivmeye bağlı dinamik artış.
-  ///
-  /// Kalibrasyon (baz 4.8 L, sürüş×1.15 ile):
-  ///   - a = 0.5 m/s² → ~1.10× → ~7–8 L anlık
-  ///   - a = 1.5 m/s² → ~1.50× → ~12–15 L anlık
-  ///   - a = 3.0 m/s² → ~2.20× → ~18–22 L anlık (tam gaz)
   static double _accelFactor(double accelMs2) {
     if (accelMs2 <= _turboAccelThreshold) return 1.0;
 
@@ -202,7 +215,10 @@ class TripCalculationService {
   // ---------------------------------------------------------------------------
 
   static double _calcAcceleration(
-      double speedKmh, double prevSpeedKmh, double deltaSeconds) {
+    double speedKmh,
+    double prevSpeedKmh,
+    double deltaSeconds,
+  ) {
     if (deltaSeconds <= 0) return 0.0;
     // km/s → m/s dönüşümü: /3.6
     return ((speedKmh - prevSpeedKmh) / 3.6) / deltaSeconds;
@@ -235,17 +251,45 @@ class TripCalculationService {
 
   /// Eski `accelerationFactor` imzasıyla uyumluluk.
   static double accelerationFactor(double accelerationMs2) {
-    if (accelerationMs2 <= 0) return 1.0;
+    if (!accelerationMs2.isFinite || accelerationMs2 <= 0) return 1.0;
     return _accelFactor(accelerationMs2);
   }
 
+  /// Requires sustained GPS-derived acceleration while the vehicle is moving.
+  static double filteredAccelerationFactor({
+    required double speedKmh,
+    required Iterable<double> accelerationSamples,
+    int requiredConsecutiveSamples = 3,
+  }) {
+    if (!speedKmh.isFinite ||
+        speedKmh <= 10 ||
+        requiredConsecutiveSamples < 1) {
+      return 1.0;
+    }
+
+    final samples = accelerationSamples.toList(growable: false);
+    if (samples.length < requiredConsecutiveSamples) return 1.0;
+    final recentSamples = samples.skip(
+      samples.length - requiredConsecutiveSamples,
+    );
+    if (recentSamples.any((sample) => !sample.isFinite || sample < 0.9)) {
+      return 1.0;
+    }
+
+    final averageAcceleration =
+        recentSamples.reduce((a, b) => a + b) / requiredConsecutiveSamples;
+    final factor = _accelFactor(averageAcceleration);
+    return factor >= 1.25 ? factor : 1.0;
+  }
+
   /// Eski `speedFactor` imzasıyla uyumluluk.
-  static double speedFactor(double speedKmh) =>
-      _speedFactor(speedKmh, 'Dizel');
+  static double speedFactor(double speedKmh) => _speedFactor(speedKmh, 'Dizel');
 
   /// Eski `fuelUsedForDistance` imzasıyla uyumluluk.
   static double fuelUsedForDistance(
-      double consumptionPer100km, double distanceKm) {
+    double consumptionPer100km,
+    double distanceKm,
+  ) {
     if (distanceKm <= 0) return 0.0;
     return (consumptionPer100km / 100.0) * distanceKm;
   }

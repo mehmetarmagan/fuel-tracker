@@ -1,0 +1,277 @@
+FUELTRACKER - KOD DOSYALARI REHBERI
+Guncelleme: 03.12.2026
+
+Bu belge, lib/ altindaki uygulama Dart dosyalarini ve test/ altindaki
+Dart test dosyalarini tek tek tanitir. Android'in uygulamaya ozel iki Kotlin
+dosyasi da Flutter ile baglantili olduklari icin sona eklenmistir.
+Flutter/Dart SDK'sinin olusturdugu build, .dart_tool ve benzeri uretilmis
+dosyalar uygulama kaynak kodu olmadiklari icin listelenmemistir.
+
+1. UYGULAMANIN GENEL AKISI
+-------------------------
+main.dart uygulamayi baslatir ve Riverpod ProviderScope'u kurar.
+HomeScreen bes sekmenin ve ana surus/harita akisin yoneticisidir. Ekranlar
+provider'lar araciligiyla TripService, RouteService, DatabaseService,
+FuelPriceService ve RadarService'e erisir.
+
+Surus baslangici:
+Kullanici veya otomatik tetikleyici -> TripService.startTrip()
+-> GPS konum stream'i -> TripService konum/hiz/mesafe durumunu gunceller
+-> TripCalculationService yakit miktarini hesaplar
+-> TripState stream'i UI'a yayilir
+-> TripService.stopTrip() kaydi SQLite'a yazar.
+
+Rota akisi:
+Harita arama kutusu -> route_provider.dart'taki yer arama provider'i
+-> RouteService Photon/Nominatim aramasi -> secilen yer
+-> baslangic GPS koordinati -> OSRM surus rotasi -> harita cizgisi ve
+gercek arac tuketimi/fiyatina dayali tahmin.
+
+2. LIB/MODELS - VERI MODELLERI
+------------------------------
+
+lib/models/trip_state.dart
+Aktif veya tamamlanmis bir surusun anlik verilerini tasiyan degismez
+(immutable) modeldir. Hiz, GPS koordinati, gecen sure, mesafe, tahmini yakit
+ve maliyet, uzun yol modu, radar/hiz limiti durumu ve kurye paket sayisini
+tutar. initial() bos surus durumunu olusturur; copyWith() degismeyen alanlari
+koruyup yeni bir durum uretir. formattedElapsedTime sureyi metne cevirir;
+averageConsumption toplam litre/mesafeden tuketimi hesaplar.
+
+lib/models/vehicle_model.dart
+Bir aracin veritabaninda ve uygulamada kullanilan modelidir. Ad, yakit turu,
+Bluetooth cihaz adi ve baz/sehir ici/sehir disi tuketimini tutar. toMap() ve
+fromMap() SQLite ile model arasinda donusum yapar. copyWith() guncelleme,
+cityConsumption/highwayConsumption getter'lari eski kayitlarda baz tuketimi
+yedek deger olarak kullanmak icindir.
+
+lib/models/vehicle_catalog.dart
+Turkiye'de yaygin arac/motor secenekleri icin statik katalogdur. Her
+VehicleCatalogEntry bir model, motor, yakit turu ve sehir ici/sehir disi
+L/100 km degerlerini tutar. toVehicle() katalog secimini Vehicle modeline
+cevirir. VehicleCatalog katalog arama/filtreleme ve eski arac adini uygun
+katalog kaydina eslestirme yardimcilari saglar.
+
+3. LIB/PROVIDERS - UYGULAMA STATE VE SERVIS BAGLANTILARI
+--------------------------------------------------------
+
+lib/providers/trip_provider.dart
+BluetoothService ve TripService provider'larini olusturur, provider
+kapatilirken servis kaynaklarini temizler. Otomatik surus, Bluetooth/hiz
+tetikleyicisi ve kurye modu icin acik/kapali Riverpod StateProvider'larini
+tanimlar. tripStateProvider TripService.tripStream akisini UI state'i olarak
+sunar.
+
+lib/providers/vehicle_provider.dart
+VehicleListNotifier veritabanindaki araclari yukler; ekleme, duzenleme ve
+silme sonrasinda AsyncValue listesini yeniler. vehicleListProvider bu
+notifier'a erisim saglar. selectedVehicleProvider secili araci uygulama
+genelinde tutar.
+
+lib/providers/radar_provider.dart
+RadarService nesnesini ve HUD, radar uyarisi, hiz siniri uyarisi, sesli uyari
+ve surus baloncugu tercihlerini provider olarak sunar. radarAlertsProvider
+koordinatlari dogrular; gecerliyse yakindaki radar uyarilarini dondurur.
+
+lib/providers/route_provider.dart
+RouteService provider'ini olusturur; planlanan rotayi state'te tutar.
+resolveRouteOrigin rota baslangicini once mevcut GPS'ten, yoksa cihazdaki son
+konumdan ve en son zaman sinirli anlik konum isteginden bulur. Konum izni/
+hizmeti sorunlarini kullaniciya aktarilabilir RouteLocationException ile
+bildirir. estimateRouteFuel arac tuketim degerleriyle rota maliyetini
+hesaplar; fallbackFuelPriceFor OPET veya kayitli fiyat olmadiginda
+"yaklasik" etiketli fiyat yedegini saglar. placeSearchProvider arama
+sonuclarini RouteService'ten alir.
+
+4. LIB/SERVICES - IS MANTIGI VE CIHAZ ENTEGRASYONU
+--------------------------------------------------
+
+lib/services/database_service.dart
+SQLite veritabanini acan singleton servistir. Arac ve surus tablolarini
+kurar; surum 2/3/4 migrasyonlarini uygular. Arac CRUD islemlerini, surus
+kaydi ekleme/listeleme ve secilen tarih araligindaki surusleri silme
+islemlerini yapar. Surus tablosu kurye/paket sayisi ve sehir ici/uzun yol
+suresi alanlarini da saklar.
+
+lib/services/trip_service.dart
+Surus oturumunun asil yoneticisidir. Izin ve foreground servis kontrolunden
+sonra GPS stream'ini baslatir. GPS okumalarinda koordinat/hiz dogrulamasi,
+GPS sarsinti/sicrama filtreleri, mesafe, hiz, heading ve uzun yol algilamasi
+yapar. Saniyelik timer yakit/maliyet/sure durumunu ilerletir; tuketim
+hesabini TripCalculationService'e birakir. Radar hiz limiti ve sistem
+bildirimini gunceller. stopTrip stream'i kapatir, ozet state'ini dondurur ve
+surusu DatabaseService'e kaydeder. Kurye modu ve teslimat sayaci da burada
+tutulur.
+
+lib/services/trip_calculation_service.dart
+Saf hesaplama fonksiyonlarini barindirir; ag/DB/UI erisimi yoktur. GPS tick'i
+icin yakit tuketimi, rolanti, anlik L/100 km, hiz bandi, pozitif ivme/turbo,
+ilk kilometre (cold start) carpani ve filtreli ivme rozetini hesaplar.
+Hatalı/sinirsiz numeric degerlerin NaN veya sonsuz sonuc olusturmasini
+engelleyen guard'lar icerir.
+
+lib/services/fuel_price_service.dart
+OPET fiyat API'sini kullanir ve SharedPreferences'ta sehir, yakit turu,
+manuel fiyat, son OPET fiyati ve guncellenme zamanini saklar. Fiyat
+onceligi manuel/kayitli/OPET akisina gore yonetilir; ag veya parse hatasi
+uygulamayi dusurmeden eldeki fiyat yedegi kullanilir. FuelPriceQuote fiyat
+kaynaginin OPET, manuel, cache veya kullanilamaz oldugunu da belirtir.
+
+lib/services/route_service.dart
+Yer arama ve arac rotasi icin HTTP istemcisidir. Photon ve Turkiye ile
+sinirli Nominatim aramalarini paralel yapar, sorguyu normalize eder,
+sonuclari dogrular/birlestirir/tekrarlarini siler, kelime uyumu ve GPS
+uzakligina gore siralar. Semt + isletme aramasinda gerekirse bolgeyi ayri
+bulup yakindaki POI'leri arar; POI yoksa bolge merkezini son secenek olarak
+verir. Nominatim istek araligi korunur. getDrivingRoute OSRM'den GeoJSON
+geometrisi, mesafe ve tahmini sureyi alir. PlaceSearchResult ve DrivingRoute
+servisin UI'a verdigi veri modelleridir.
+
+lib/services/radar_service.dart
+Uygulamadaki sabit radar noktalarini, her kameranin konum/hiz siniri bilgisini
+ve RadarAlert/RouteRadarMatch modellerini tanimlar. GPS koordinatindan
+belirli yaricap icindeki kameralari Haversine mesafesiyle bulur. Rotaya yakin
+kameralar icin kamera ile rota segmentleri arasindaki mesafeyi hesaplar.
+Kamera listesi agdan cekilmez; dosyada tanimli sabit listedir.
+
+lib/services/speed_limit_service.dart
+Overpass API'den GPS yakindaki yolun maxspeed etiketini arar. Son sorgu
+koordinati ve zamaniyla cache/throttle uygular. Sayisal hizlari ve tanimli
+TR:urban/TR:rural degerlerini parse eder; taninamayan deger icin hiz siniri
+uydurmaz.
+
+lib/services/automatic_trip_controller.dart
+Ayarlardaki otomatik baslatma seceneklerini gercek GPS ve Bluetooth
+event'lerine baglar. Hiz izleme aciksa yuksek dogruluklu konum stream'ini
+dinler: 20 km/sa ustunde belirli sure kalinca baslatir, hareketsizlik
+uzarsa bitirir. Bluetooth akisi arac cihazinin baglanma/kopma olaylarini
+surus islemlerine cevirir. Tekrarlanan paralel baslatma/bitirmeyi engeller;
+akislari configure/dispose sirasinda kapatir.
+
+lib/services/bluetooth_service.dart
+PlatformBluetoothService, Android EventChannel'dan gelen cihaz adi ve
+baglandi/koptu olaylarini Dart stream'ine cevirir. connectionStream belirli
+cihazin olaylarini filtreler; servis dispose edilince stream kaynaklarini
+temizler. Bu katman Bluetooth tarama kiti degil, Android'in yayinladigi ACL
+baglanti olaylarini dinleyen platform koprusudur.
+
+lib/services/app_permission_service.dart
+Konum, arka plan konumu, bildirim, Android Bluetooth ve overlay izinlerini
+kontrol eder; izinleri kullanicidan sirayla ister. Overlay iznini
+TripOverlayService'e yonlendirir.
+
+lib/services/trip_overlay_service.dart
+Android yerel yüzen baloncuk servisiyle MethodChannel/EventChannel uzerinden
+konusur. Izin isteme, hiz ve maliyet degerleriyle baloncuk gosterme/guncelleme,
+baloncugu kapatma ve baloncuga dokunma event'i islevlerini sunar. Android
+disinda overlay islemleri calistirilmaz.
+
+5. LIB/SCREENS - KULLANICI ARAYUZU
+----------------------------------
+
+lib/screens/home_screen.dart
+Ana uygulama kabugu ve en buyuk ekran dosyasidir. HomeScreen bes sekmeli
+navigasyonu, geri tusu davranisini, izin bilgilendirmesini, sesli radar/hiz
+uyarilarini, ayar yukleme ve otomatik surus controller'ini yonetir.
+HomeDashboard ana ekran kartlarini; FuelSummaryTab tarih kapsamli toplam
+gider/mesafe/yakit metriklerini ve onayli donem sifirlamasini gosterir.
+ActiveTripContainer ve ActiveTripTelemetry aktif hiz, sure, yakit, maliyet,
+kurye paket sayaci ve surus bitirme/ozet akisidir. MinimalMapView OSM
+haritasini, radar marker'larini, GPS isaretcisini, yer aramasini ve OSRM
+rotasini cizer; RouteSummary yakit fiyatini yukler, duzenleme/OPET yenileme
+sunup secili arac tuketimiyle rota maliyetini gosterir. Bu dosyadaki diger
+alt widget siniflari (metric, badge, button, marker vb.) bu ana ekran
+bilesenlerinin tekrar kullanilan gorsel parcalaridir.
+
+lib/screens/trip_history_screen.dart
+SQLite surus kayitlarini Bugun/Hafta/Ay/Tumu, arac adi, en az mesafe ve en az
+tutar filtreleriyle listeler. Toplam gider ve istatistik kartlarini hesaplar.
+Bir kayda dokunulunca mesafe, sure, ortalama/maksimum hiz, yakit, maliyet,
+arac, sehir ici/uzun yol oranlari ve varsa paket basina maliyet icin detay
+bottom sheet acar. Eski kayitlarda olmayan alanlari sifir veya "Veri yok"
+olarak guvenle ele alir.
+
+lib/screens/settings_screen.dart
+Tek ayarlar ekranidir. Arac yonetimine, OPET/manuel fiyat ve sehir secimine;
+HUD, radar/hiz/ses uyarisi ve PiP tercihlerine; otomatik surus Bluetooth/hiz
+tetikleyicilerine, kurye moduna, izin incelemesine ve yasal sayfalara erisim
+sunar. Kullanici tercihlerini SharedPreferences'ta saklar. Fuel price quote
+kaynak durumunu da arayuzde gosterir.
+
+lib/screens/vehicle_settings_screen.dart
+Arac listesini, secili araci, katalogdan arac secme, ozel arac ekleme/
+duzenleme ve silme akisini sunar. VehicleListNotifier/DatabaseService ile
+veriyi kalici olarak gunceller. Form; marka/motor, yakit turu, Bluetooth cihaz
+adi ve sehir ici/sehir disi tuketimini alir.
+
+lib/screens/legal_information_screen.dart
+Radar takibinin nasil calistigi, harita/hiz/rota/yakit tahminlerinin
+kesinlik siniri ve surucu sorumlulugu, KVKK, gizlilik ve kullanim kosullari
+metinlerini secilen LegalInformationKind'e gore gosterir.
+
+6. TEST DOSYALARI
+-----------------
+
+test/widget_test.dart
+Uygulamanin ProviderScope ile acildigini ve bes ana navigasyon sekmesinin
+ekranda bulundugunu kontrol eden basit widget smoke testidir.
+
+test/vehicle_catalog_test.dart
+Arac katalog kapsamindaki yaygin model/yakit seceneklerini ve katalog
+degerlerinin secili araca yansimasini kontrol eder. Arac tuketim verisinin
+uzun yol hesabindaki davranisini da test eder.
+
+test/trip_calculation_service_test.dart
+Tuketim matematiklerini birim test eder: filtreli ivme/turbo kosulu, farkli
+GPS guncelleme araliklarinda tutarli moving yakiti, rolanti hesabinin zamanla
+birikmesi ve gecersiz numeric girdiler.
+
+test/fuel_price_service_test.dart
+OPET yanit parser'ini test eder. Istenen sehir/yakitla dogru fiyat secimini,
+baska sehrin fiyatini kullanmama davranisini ve bozuk/negatif/uygunsuz
+verinin reddedilmesini kontrol eder.
+
+test/radar_service_test.dart
+Rotaya yakin sabit kameralarin mesafeye gore bulunmasini ve uzaktaki
+kameralarin yanlis vurgulanmamasini test eder.
+
+test/route_provider_test.dart
+Rota tahmininin kisa rotada sehir ici, uzun rotada sehir disi tuketimi
+kullandigini; eski arac verisinde baz tuketim yedegini ve yakit turune gore
+yaklasik fiyat varsayilanlarini kontrol eder.
+
+test/route_service_test.dart
+Yer arama/rota servisinin kapsamli testidir: Turkce ve marka normalizasyonu,
+Photon GeoJSON parse, Photon + Nominatim birlestirme ve paralellik, tekrar
+temizleme, Turkiye disi sonuclari filtreleme, GPS mesafesi ve ayirt edici
+semt eslesmesi siralamasi, bolge/POI fallback'i, Nominatim ag hatasi ve
+OSRM rota geometrisi/mesafe/sure/koordinat dogrulamasini test eder.
+
+7. FLUTTER ILE BAGLANTILI ANDROID KOTLIN DOSYALARI
+--------------------------------------------------
+
+android/app/src/main/kotlin/com/fueltracker/fuel_tracker/MainActivity.kt
+Flutter MethodChannel/EventChannel koprusudur. Android overlay iznini kontrol
+eder/ayar ekranina goturur; TripOverlayService'i gosterir/gizler. Ayrica
+Bluetooth ACL baglanma/kopma BroadcastReceiver'ini kaydeder ve cihaz adi ile
+durumu Dart'taki bluetooth_events kanalina gonderir.
+
+android/app/src/main/kotlin/com/fueltracker/fuel_tracker/TripOverlayService.kt
+Android WindowManager kullanarak diger uygulamalarin ustunde yuvarlak, tasinabilir
+surus baloncugu cizer. Hizi ve harcanan tutari yazar; dokunmada FuelTracker'i
+one getirir. Overlay izni yoksa baloncugu gostermeyi birakir.
+
+8. DOSYA GRUPLARININ BIRBIRIYLE ILISKISI
+----------------------------------------
+Modeller: sade veri yapilari ve katalog.
+Provider'lar: servis nesneleri ve UI'nin paylasilan state'i.
+Servisler: GPS, yakit, rota, radar, veritabani, izin ve native platform
+islerinin yeri.
+Screens: kullanicidan girdi alan ve provider/service sonuclarini gosteren
+Flutter widget agaci.
+Tests: servislerin ve kritik hesaplarin beklenen davranisini dogrular.
+
+Bir degisiklik yaparken genellikle su zinciri kontrol etmek gerekir:
+Ekran -> provider -> servis -> model/veritabani -> ilgili test.
+Ornegin yeni surus alani eklenirse TripState, TripService, DatabaseService
+migrasyonu, gecmis/ozet UI'i ve ilgili testlerin beraber ele alinmasi gerekir.

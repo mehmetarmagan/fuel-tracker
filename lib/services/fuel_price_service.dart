@@ -1,168 +1,403 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 final fuelPriceServiceProvider = Provider((ref) => FuelPriceService());
 
-/// Opet açık API'sinden günde bir kez (00:05 sonrası) güncel motorin
-/// fiyatını çeker; gün içindeki tüm sürüşlerde yerel önbellekten döner.
-///
-/// Önbellek anahtarları:
-///   - `cached_fuel_price_try`   : double — son başarılı çekim fiyatı
-///   - `last_fuel_fetch_epoch_ms`: int    — son başarılı çekim zamanı (epoch ms)
-///   - `manual_fuel_price_try`   : double — kullanıcının elle girdiği değer (0 = kapalı)
+enum FuelPriceSource { opet, manual, cached, unavailable }
+
+class FuelPriceQuote {
+  const FuelPriceQuote({
+    required this.price,
+    required this.source,
+    required this.provinceCode,
+    this.updatedAt,
+  });
+
+  final double? price;
+  final FuelPriceSource source;
+  final String provinceCode;
+  final DateTime? updatedAt;
+}
+
 class FuelPriceService {
-  static const String _cachedPriceKey = 'cached_fuel_price_try';
-  static const String _lastFetchKey = 'last_fuel_fetch_epoch_ms';
-  static const String _manualPriceKey = 'manual_fuel_price_try';
-
-  static const double _fallbackPrice = 45.50;
-
-  // Opet: Ankara (06) dizel fiyatı — ProvinceCode değiştirilebilir
+  static const String _provinceKey = 'fuel_price_province_code';
+  static const String _legacyManualPriceKey = 'manual_fuel_price_try';
+  static const Duration _httpTimeout = Duration(seconds: 8);
+  static const Duration _refreshInterval = Duration(hours: 24);
   static const String _opetUrl =
-      'https://api.opet.com.tr/api/fuelprices/prices?ProvinceCode=06';
+      'https://api.opet.com.tr/api/fuelprices/prices';
 
-  // Timeout: ağ isteği en fazla 5 saniye beklesin
-  static const _httpTimeout = Duration(seconds: 5);
+  static const Map<String, String> provinces = {
+    '01': 'Adana',
+    '02': 'Adıyaman',
+    '03': 'Afyonkarahisar',
+    '04': 'Ağrı',
+    '05': 'Amasya',
+    '06': 'Ankara',
+    '07': 'Antalya',
+    '08': 'Artvin',
+    '09': 'Aydın',
+    '10': 'Balıkesir',
+    '11': 'Bilecik',
+    '12': 'Bingöl',
+    '13': 'Bitlis',
+    '14': 'Bolu',
+    '15': 'Burdur',
+    '16': 'Bursa',
+    '17': 'Çanakkale',
+    '18': 'Çankırı',
+    '19': 'Çorum',
+    '20': 'Denizli',
+    '21': 'Diyarbakır',
+    '22': 'Edirne',
+    '23': 'Elazığ',
+    '24': 'Erzincan',
+    '25': 'Erzurum',
+    '26': 'Eskişehir',
+    '27': 'Gaziantep',
+    '28': 'Giresun',
+    '29': 'Gümüşhane',
+    '30': 'Hakkâri',
+    '31': 'Hatay',
+    '32': 'Isparta',
+    '33': 'Mersin',
+    '34': 'İstanbul',
+    '35': 'İzmir',
+    '36': 'Kars',
+    '37': 'Kastamonu',
+    '38': 'Kayseri',
+    '39': 'Kırklareli',
+    '40': 'Kırşehir',
+    '41': 'Kocaeli',
+    '42': 'Konya',
+    '43': 'Kütahya',
+    '44': 'Malatya',
+    '45': 'Manisa',
+    '46': 'Kahramanmaraş',
+    '47': 'Mardin',
+    '48': 'Muğla',
+    '49': 'Muş',
+    '50': 'Nevşehir',
+    '51': 'Niğde',
+    '52': 'Ordu',
+    '53': 'Rize',
+    '54': 'Sakarya',
+    '55': 'Samsun',
+    '56': 'Siirt',
+    '57': 'Sinop',
+    '58': 'Sivas',
+    '59': 'Tekirdağ',
+    '60': 'Tokat',
+    '61': 'Trabzon',
+    '62': 'Tunceli',
+    '63': 'Şanlıurfa',
+    '64': 'Uşak',
+    '65': 'Van',
+    '66': 'Yozgat',
+    '67': 'Zonguldak',
+    '68': 'Aksaray',
+    '69': 'Bayburt',
+    '70': 'Karaman',
+    '71': 'Kırıkkale',
+    '72': 'Batman',
+    '73': 'Şırnak',
+    '74': 'Bartın',
+    '75': 'Ardahan',
+    '76': 'Iğdır',
+    '77': 'Yalova',
+    '78': 'Karabük',
+    '79': 'Kilis',
+    '80': 'Osmaniye',
+    '81': 'Düzce',
+  };
 
-  // ---------------------------------------------------------------------------
-  // Dışarıya açık API
-  // ---------------------------------------------------------------------------
+  Future<String> getSelectedProvinceCode() async {
+    final preferences = await SharedPreferences.getInstance();
+    final savedCode = preferences.getString(_provinceKey);
+    return provinces.containsKey(savedCode) ? savedCode! : '06';
+  }
 
-  /// Güncel motorin fiyatını döndürür (₺/Litre).
-  ///
-  /// Öncelik sırası:
-  ///   1. Kullanıcı elle girdiyse → manuel değer
-  ///   2. Bugün 00:05 geçildi ve henüz çekilmediyse → Opet API
-  ///   3. Önbellekte geçerli fiyat varsa → önbellek
-  ///   4. Hiçbiri yoksa → fallback 45.50 ₺
-  Future<double> getDieselPrice() async {
-    final prefs = await SharedPreferences.getInstance();
+  Future<void> setSelectedProvinceCode(String provinceCode) async {
+    if (!provinces.containsKey(provinceCode)) {
+      throw ArgumentError.value(
+        provinceCode,
+        'provinceCode',
+        'Unknown province',
+      );
+    }
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(_provinceKey, provinceCode);
+  }
 
-    // 1. Manuel override
-    final manual = prefs.getDouble(_manualPriceKey) ?? 0.0;
-    if (manual > 0) return manual;
+  Future<FuelPriceQuote> getPriceQuote({
+    required String fuelType,
+    String? provinceCode,
+    bool forceRefresh = false,
+  }) async {
+    final preferences = await SharedPreferences.getInstance();
+    final selectedCode = provinceCode ?? preferences.getString(_provinceKey);
+    final code = provinces.containsKey(selectedCode) ? selectedCode! : '06';
+    final fuelKey = _normalizeFuelType(fuelType);
+    final manualKey = _manualKey(code, fuelKey);
+    final cachedKey = _cachedKey(code, fuelKey);
+    final fetchedKey = _fetchedKey(code, fuelKey);
 
-    // 2. 00:05 kuralı — Bugün için zaten çektik mi?
-    if (_shouldFetch(prefs)) {
-      final fetched = await _fetchFromOpet();
-      if (fetched != null) {
-        await prefs.setDouble(_cachedPriceKey, fetched);
-        await prefs.setInt(_lastFetchKey, DateTime.now().millisecondsSinceEpoch);
-        return fetched;
+    final manualPrice =
+        preferences.getDouble(manualKey) ??
+        (fuelKey == 'diesel' && code == '06'
+            ? preferences.getDouble(_legacyManualPriceKey)
+            : null);
+    if (!forceRefresh && _isValidPrice(manualPrice)) {
+      return FuelPriceQuote(
+        price: manualPrice,
+        source: FuelPriceSource.manual,
+        provinceCode: code,
+      );
+    }
+
+    final cachedPrice = preferences.getDouble(cachedKey);
+    final fetchedAtMillis = preferences.getInt(fetchedKey);
+    final fetchedAt = fetchedAtMillis == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(fetchedAtMillis);
+    final cacheExpired =
+        fetchedAt == null ||
+        DateTime.now().difference(fetchedAt) >= _refreshInterval;
+
+    if (forceRefresh || cacheExpired || !_isValidPrice(cachedPrice)) {
+      final fetchedPrice = await _fetchFromOpet(code, fuelKey);
+      if (_isValidPrice(fetchedPrice)) {
+        final now = DateTime.now();
+        await preferences.setDouble(cachedKey, fetchedPrice!);
+        await preferences.setInt(fetchedKey, now.millisecondsSinceEpoch);
+        if (forceRefresh) {
+          await preferences.remove(manualKey);
+          if (fuelKey == 'diesel' && code == '06') {
+            await preferences.remove(_legacyManualPriceKey);
+          }
+        }
+        return FuelPriceQuote(
+          price: fetchedPrice,
+          source: FuelPriceSource.opet,
+          provinceCode: code,
+          updatedAt: now,
+        );
       }
     }
 
-    // 3. Önbellek
-    final cached = prefs.getDouble(_cachedPriceKey);
-    if (cached != null && cached > 0) return cached;
-
-    // 4. Fallback
-    return _fallbackPrice;
+    if (_isValidPrice(manualPrice)) {
+      return FuelPriceQuote(
+        price: manualPrice,
+        source: FuelPriceSource.manual,
+        provinceCode: code,
+      );
+    }
+    if (_isValidPrice(cachedPrice)) {
+      return FuelPriceQuote(
+        price: cachedPrice,
+        source: FuelPriceSource.cached,
+        provinceCode: code,
+        updatedAt: fetchedAt,
+      );
+    }
+    return FuelPriceQuote(
+      price: null,
+      source: FuelPriceSource.unavailable,
+      provinceCode: code,
+    );
   }
 
-  /// Eski `getFuelPrice()` adını da destekle (geriye dönük uyumluluk).
-  Future<double> getFuelPrice() => getDieselPrice();
+  Future<double?> getFuelPrice({
+    String fuelType = 'Dizel',
+    String? provinceCode,
+    bool forceRefresh = false,
+  }) async {
+    final quote = await getPriceQuote(
+      fuelType: fuelType,
+      provinceCode: provinceCode,
+      forceRefresh: forceRefresh,
+    );
+    return quote.price;
+  }
 
-  /// Kullanıcının elle girdiği fiyatı kaydet.
-  /// `price <= 0` verilerek manuel override temizlenebilir.
-  Future<void> setManualPrice(double price) async {
-    final prefs = await SharedPreferences.getInstance();
-    if (price > 0) {
-      await prefs.setDouble(_manualPriceKey, price);
+  Future<double?> getManualPrice({
+    required String fuelType,
+    String? provinceCode,
+  }) async {
+    final preferences = await SharedPreferences.getInstance();
+    final selectedCode = provinceCode ?? preferences.getString(_provinceKey);
+    final code = provinces.containsKey(selectedCode) ? selectedCode! : '06';
+    final fuelKey = _normalizeFuelType(fuelType);
+    return preferences.getDouble(_manualKey(code, fuelKey)) ??
+        (fuelKey == 'diesel' && code == '06'
+            ? preferences.getDouble(_legacyManualPriceKey)
+            : null);
+  }
+
+  Future<void> setManualPrice(
+    double? price, {
+    required String fuelType,
+    String? provinceCode,
+  }) async {
+    if (price != null && !_isValidPrice(price)) {
+      throw ArgumentError.value(
+        price,
+        'price',
+        'Price must be between 0 and 500',
+      );
+    }
+    final preferences = await SharedPreferences.getInstance();
+    final selectedCode = provinceCode ?? preferences.getString(_provinceKey);
+    final code = provinces.containsKey(selectedCode) ? selectedCode! : '06';
+    final fuelKey = _normalizeFuelType(fuelType);
+    final key = _manualKey(code, fuelKey);
+    if (price == null) {
+      await preferences.remove(key);
     } else {
-      await prefs.remove(_manualPriceKey);
+      await preferences.setDouble(key, price);
     }
   }
 
-  /// Geriye dönük uyumluluk: SettingsScreen hâlâ `setFuelPrice` çağırıyorsa
-  Future<void> setFuelPrice(double price) => setManualPrice(price);
-
-  // ---------------------------------------------------------------------------
-  // Yardımcı: 00:05 çekim zamanı kontrolü
-  // ---------------------------------------------------------------------------
-
-  bool _shouldFetch(SharedPreferences prefs) {
-    final now = DateTime.now();
-
-    // Gün 00:05'i geçmedi mi?
-    final cutoff = DateTime(now.year, now.month, now.day, 0, 5);
-    if (now.isBefore(cutoff)) return false;
-
-    // Bu gün içinde zaten çekildi mi?
-    final lastMs = prefs.getInt(_lastFetchKey) ?? 0;
-    if (lastMs == 0) return true; // İlk çalıştırma
-
-    final lastFetch = DateTime.fromMillisecondsSinceEpoch(lastMs);
-    // lastFetch bugünkü 00:05'ten ÖNCE mi idi → yeniden çek
-    return lastFetch.isBefore(cutoff);
+  Future<void> setFuelPrice(double price) async {
+    await setManualPrice(price, fuelType: 'Dizel');
   }
 
-  // ---------------------------------------------------------------------------
-  // Opet API çağrısı
-  // ---------------------------------------------------------------------------
-
-  Future<double?> _fetchFromOpet() async {
+  Future<double?> _fetchFromOpet(String provinceCode, String fuelKey) async {
     try {
-      final response = await http
-          .get(Uri.parse(_opetUrl))
-          .timeout(_httpTimeout);
-
-      if (response.statusCode == 200) {
-        return _parseOpetResponse(response.body);
+      final uri = Uri.parse(_opetUrl)
+          .replace(queryParameters: {'ProvinceCode': provinceCode});
+      final response = await http.get(uri).timeout(_httpTimeout);
+      if (response.statusCode != 200) {
+        debugPrint('OPET price request failed: HTTP ${response.statusCode}');
+        return null;
       }
-    } on TimeoutException {
-      // Timeout — sessizce önbelleğe dön
-    } on SocketException {
-      // İnternet yok — sessizce önbelleğe dön
-    } catch (_) {
-      // Diğer hatalar
+      final price = parseOpetResponse(
+        response.body,
+        provinceCode: provinceCode,
+        fuelType: fuelKey,
+      );
+      if (price == null) {
+        debugPrint(
+          'OPET returned no valid $fuelKey price for province $provinceCode',
+        );
+      }
+      return price;
+    } on TimeoutException catch (error) {
+      debugPrint('OPET price request timed out: $error');
+    } catch (error) {
+      debugPrint('OPET price request failed: $error');
     }
     return null;
   }
 
-  /// Opet API yanıtından motorin (Dizel) fiyatını çıkarır.
-  ///
-  /// Gerçek Opet API yanıt yapısı (iki olası format):
-  ///
-  /// Format A — `productName` + `amount`  (gerçek Opet API):
-  /// ```json
-  /// [ { "productName": "Motorin", "amount": 45.50 }, ... ]
-  /// ```
-  ///
-  /// Format B — `fuelType` + `price`  (geriye dönük uyumluluk):
-  /// ```json
-  /// [ { "fuelType": "Motorin", "price": 45.50 }, ... ]
-  /// ```
-  double? _parseOpetResponse(String body) {
+  @visibleForTesting
+  static double? parseOpetResponse(
+    String body, {
+    required String provinceCode,
+    required String fuelType,
+  }) {
     try {
       final dynamic decoded = json.decode(body);
-      final List<dynamic> list = decoded is List
+      final dynamic regions = decoded is List
           ? decoded
-          : ((decoded['data'] ?? decoded['Data'] ?? []) as List<dynamic>);
+          : decoded is Map<String, dynamic>
+          ? decoded['data'] ?? decoded['Data'] ?? decoded['prices']
+          : null;
+      if (regions is! List) return null;
 
-      for (final item in list) {
-        // Format A: productName / amount  (gerçek Opet API)
-        final productName =
-            (item['productName'] ?? item['ProductName'] ?? '').toString().toLowerCase();
-        if (productName.contains('motorin') || productName.contains('dizel')) {
-          final amount = item['amount'] ?? item['Amount'];
-          if (amount != null) return (amount as num).toDouble();
-        }
+      final fuelKey = _normalizeFuelType(fuelType);
+      final amounts = <double>[];
+      for (final region in regions) {
+        if (region is! Map<String, dynamic>) continue;
+        final regionCode = region['provinceCode']?.toString().padLeft(2, '0');
+        if (regionCode != null && regionCode != provinceCode) continue;
 
-        // Format B: fuelType / price  (geriye dönük uyumluluk)
-        final fuelType =
-            (item['fuelType'] ?? item['FuelType'] ?? '').toString().toLowerCase();
-        if (fuelType.contains('motorin') || fuelType.contains('dizel')) {
-          final price = item['price'] ?? item['Price'];
-          if (price != null) return (price as num).toDouble();
+        final products = region['prices'];
+        if (products is List) {
+          for (final product in products) {
+            if (product is! Map<String, dynamic>) continue;
+            final name =
+                (product['productName'] ??
+                        product['ProductName'] ??
+                        product['fuelType'] ??
+                        product['FuelType'] ??
+                        '')
+                    .toString()
+                    .toLowerCase();
+            if (!_matchesFuel(name, fuelKey)) continue;
+            final amount = _parseAmount(
+              product['amount'] ??
+                  product['Amount'] ??
+                  product['price'] ??
+                  product['Price'],
+            );
+            if (_isValidPrice(amount)) amounts.add(amount!);
+          }
+        } else {
+          final name = (region['productName'] ?? region['fuelType'] ?? '')
+              .toString();
+          if (!_matchesFuel(name.toLowerCase(), fuelKey)) continue;
+          final amount = _parseAmount(region['amount'] ?? region['price']);
+          if (_isValidPrice(amount)) amounts.add(amount!);
         }
       }
-    } catch (_) {}
+      if (amounts.isEmpty) return null;
+
+      return amounts.reduce((sum, amount) => sum + amount) / amounts.length;
+    } on FormatException catch (error) {
+      debugPrint('Could not parse OPET price response: $error');
+      return null;
+    } catch (error) {
+      debugPrint('Unexpected OPET response shape: $error');
+      return null;
+    }
+  }
+
+  static String _normalizeFuelType(String fuelType) {
+    final normalized = fuelType.toLowerCase();
+    if (normalized.contains('lpg') || normalized.contains('otogaz')) {
+      return 'lpg';
+    }
+    if (normalized.contains('benzin') || normalized.contains('gasoline')) {
+      return 'gasoline';
+    }
+    return 'diesel';
+  }
+
+  static bool _matchesFuel(String name, String fuelKey) {
+    return switch (fuelKey) {
+      'gasoline' =>
+        name.contains('benzin') ||
+            name.contains('kurşunsuz') ||
+            name.contains('kursunsuz'),
+      'diesel' => name.contains('motorin') || name.contains('dizel'),
+      'lpg' => name.contains('lpg') || name.contains('otogaz'),
+      _ => false,
+    };
+  }
+
+  static double? _parseAmount(Object? value) {
+    if (value is num) return value.toDouble();
+    if (value is String) {
+      return double.tryParse(value.trim().replaceAll(',', '.'));
+    }
     return null;
   }
+
+  static bool _isValidPrice(double? price) =>
+      price != null && price.isFinite && price > 0 && price <= 500;
+
+  static String _manualKey(String provinceCode, String fuelKey) =>
+      'manual_fuel_price_${provinceCode}_$fuelKey';
+
+  static String _cachedKey(String provinceCode, String fuelKey) =>
+      'cached_fuel_price_${provinceCode}_$fuelKey';
+
+  static String _fetchedKey(String provinceCode, String fuelKey) =>
+      'last_fuel_fetch_${provinceCode}_$fuelKey';
 }

@@ -14,9 +14,17 @@ class TripState {
   final SpeedLimitStatus speedLimitStatus;
   final double? latitude;
   final double? longitude;
+  final double headingDegrees;
   final double totalCostTry;
   final double fuelPricePerLiter;
   final double costPer100Km;
+  final bool isLongTripMode;
+  final double cityFuelConsumption;
+  final double highwayFuelConsumption;
+  final bool courierModeEnabled;
+  final int deliveredPackages;
+  final double cityModeSeconds;
+  final double highwayModeSeconds;
 
   const TripState({
     required this.isActive,
@@ -33,9 +41,17 @@ class TripState {
     this.speedLimitStatus = SpeedLimitStatus.unknown,
     this.latitude,
     this.longitude,
+    this.headingDegrees = 0.0,
     this.totalCostTry = 0.0,
-    this.fuelPricePerLiter = 45.0,
+    this.fuelPricePerLiter = 0.0,
     this.costPer100Km = 0.0,
+    this.isLongTripMode = false,
+    this.cityFuelConsumption = 0.0,
+    this.highwayFuelConsumption = 0.0,
+    this.courierModeEnabled = false,
+    this.deliveredPackages = 0,
+    this.cityModeSeconds = 0.0,
+    this.highwayModeSeconds = 0.0,
   });
 
   /// Sürüş başlamadan önceki varsayılan durum.
@@ -56,9 +72,17 @@ class TripState {
     SpeedLimitStatus? speedLimitStatus,
     double? latitude,
     double? longitude,
+    double? headingDegrees,
     double? totalCostTry,
     double? fuelPricePerLiter,
     double? costPer100Km,
+    bool? isLongTripMode,
+    double? cityFuelConsumption,
+    double? highwayFuelConsumption,
+    bool? courierModeEnabled,
+    int? deliveredPackages,
+    double? cityModeSeconds,
+    double? highwayModeSeconds,
   }) {
     return TripState(
       isActive: isActive ?? this.isActive,
@@ -75,9 +99,18 @@ class TripState {
       speedLimitStatus: speedLimitStatus ?? this.speedLimitStatus,
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
+      headingDegrees: headingDegrees ?? this.headingDegrees,
       totalCostTry: totalCostTry ?? this.totalCostTry,
       fuelPricePerLiter: fuelPricePerLiter ?? this.fuelPricePerLiter,
       costPer100Km: costPer100Km ?? this.costPer100Km,
+      isLongTripMode: isLongTripMode ?? this.isLongTripMode,
+      cityFuelConsumption: cityFuelConsumption ?? this.cityFuelConsumption,
+      highwayFuelConsumption:
+          highwayFuelConsumption ?? this.highwayFuelConsumption,
+      courierModeEnabled: courierModeEnabled ?? this.courierModeEnabled,
+      deliveredPackages: deliveredPackages ?? this.deliveredPackages,
+      cityModeSeconds: cityModeSeconds ?? this.cityModeSeconds,
+      highwayModeSeconds: highwayModeSeconds ?? this.highwayModeSeconds,
     );
   }
 
@@ -101,9 +134,4 @@ class TripState {
 }
 
 /// Yasal hız sınırına göre anlık durum.
-enum SpeedLimitStatus {
-  safe,
-  toleranceZone,
-  dangerZone,
-  unknown,
-}
+enum SpeedLimitStatus { safe, toleranceZone, dangerZone, unknown }
