@@ -1,43 +1,17 @@
 # FuelTracker
 
-## Google Maps configuration
+Türkiye araç kataloğu, yakıt ve sürüş takibi, rota planlama, sabit radar ve hız limiti uyarıları, kurye modu ile Android yüzen baloncuk (overlay) desteği sunan Flutter uygulaması.
 
-Google Maps for Android needs an API key with **Maps SDK for Android** enabled.
-Restrict the key to this app's application ID and signing certificate. Do not
-commit the key to source control.
+## Öne Çıkan Özellikler
+- **Araç ve Yakıt Yönetimi:** Türkiye araç kataloğundan seçim veya özel araç ekleme; şehir içi/şehir dışı tüketim değerleri, OPET canlı fiyat çekme ve manuel/önbellek fiyat desteği.
+- **Sürüş ve Telemetri:** GPS hız/mesafe/süre takibi, rölanti ve uzun yol tüketim hesabı, otomatik sürüş tetikleyicileri (Bluetooth ve hız), kurye modu (paket sayacı ve favori merkeze hızlı dönüş) ve Android yüzen baloncuk.
+- **Harita, Rota ve Radar:** `google_maps_flutter` harita katmanı, Türkiye odaklı yer arama ve rota çizimi, sabit radar uyarıları ve hız limiti takibi.
+- **Geçmiş, Özet ve CSV Dışa Aktarım:** SQLite yerel kayıtları, dönem bazlı Yakıt & Özet ekranı (onaylı sıfırlama ile), filtreleme ve filtrelenmiş sürüş kayıtlarını CSV olarak paylaşma.
+- **3. Faz Hazırlık Altyapısı:** Topluluk uyarıları, bulut eşitleme ve premium özellikler için mevcut yerel akışı bozmayan ve aktif olmadıkları açıkça belirtilen iskelet servisler.
 
-Set `GOOGLE_MAPS_API_KEY` in the build environment and pass it to both the
-Android Gradle manifest placeholder and Flutter's Dart define:
+## Google Maps API Anahtarı ve APK Oluşturma
+Google Maps harita katmanının çalışması için **Maps SDK for Android** etkin ve uygulamanın paket adı ile imzalama sertifikasına kısıtlanmış bir `GOOGLE_MAPS_API_KEY` gerekir. Anahtarı kaynak koda (`git`) eklemeyin.
 
-```powershell
-$env:GOOGLE_MAPS_API_KEY = "your-restricted-key"
-flutter run --dart-define=GOOGLE_MAPS_API_KEY=$env:GOOGLE_MAPS_API_KEY `
-  --android-project-arg=GOOGLE_MAPS_API_KEY=$env:GOOGLE_MAPS_API_KEY
-```
-
-For release builds, pass the same parameters to `flutter build appbundle`.
-If the key is not provided to Flutter, the map screen shows setup guidance
-instead of an empty map. Place search and routing continue to use the existing
-Turkey-limited Photon/Nominatim and OSRM services.
-
-## Local trip data
-
-Recent and favorite destinations are stored on-device. CSV export shares the
-currently filtered trip history; neither feature uploads trip data to a cloud
-service.
-
-A new Flutter project.
-
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+### 1. Hızlı Test APK (Debug)
+```bash
+flutter build apk --debug
